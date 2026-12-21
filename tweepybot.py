@@ -33,7 +33,13 @@ def connect():
 
 def read(sheet):
     rows = sheet.get_all_values()
-    if not rows or rows[0][:3] != HEAD:
+    if not rows:
+        raise ValueError("Missing sheet")
+    if rows[0][:3] == ["URL", "完了", "コメント"]:
+        if len(rows[0]) > 7 and rows[0][7] != "コメントjp":
+            raise ValueError("Unexpected translated column")
+        return [r[:2] + [(r[7].strip() if len(r)>7 else "") or (r[2] if len(r)>2 else "")] for r in rows[1:]]
+    if rows[0][:3] != HEAD:
         raise ValueError("Invalid headers")
     return rows[1:]
 
@@ -56,15 +62,15 @@ def pending(rows):
         if url in seen:
             continue
         if not valid(url) or len(row) < 3 or not row[2].strip():
-            raise ValueError("Invalid event")
+            continue
         seen.add(url)
         yield n, url, row[2].strip()
 
 
-def send_one(sheet, api, expected):
+def send_one(sheet, api, expected, current_urls):
     """Adapter for a future authenticated job. Never called by preview."""
     item = next(pending(read(sheet)), None)
-    if not item:
+    if not item or item[1] not in current_urls:
         return
     if not expected or api.get_me(user_auth=False).data.username.casefold() != expected.casefold():
         raise PermissionError("Account mismatch")
@@ -86,10 +92,13 @@ def main():
     from plugin_loader import additions
     from plugins.cl0001 import scrape
     rows = read(connect())
+    del os.environ['SERVICE_ACCOUNT_JSON'], os.environ['SPREADSHEET_URL']
     events = scrape()
     new = additions(rows, events)
+    current = {e["URL"] for e in events}
+    ready = [r for r in pending(rows) if r[1] in current]
     print("PASS preview only; scraped", len(events), "new", len(new),
-          "pending", len(list(pending(rows))))
+          "pending on current feed", len(ready))
 
 
 if __name__ == '__main__':
