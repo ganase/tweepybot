@@ -1,47 +1,29 @@
-name: Detadon diagnosis (read only)
+name: Detadon - read-only preview
 on:
+  workflow_dispatch:
   push:
     branches: [fix/detadon-preview]
-    paths: [.github/workflows/detadon-check.yml]
-  workflow_dispatch:
+    paths: ['.github/workflows/detadon-check.yml','plugins/cl0001.py','tweepybot.py']
 permissions:
-  actions: read
   contents: read
+concurrency:
+  group: detadon-preview
+  cancel-in-progress: false
 jobs:
-  check:
+  preview:
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
-      - name: Schedule status
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest -v test_detadon
+      - name: Inspect queue and event feed without X
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api repos/ganase/tweepybot/actions/workflows/bot.yml --jq '.state | "STATE " + .'
-          gh api 'repos/ganase/tweepybot/actions/workflows/bot.yml/runs?event=schedule&per_page=1' --jq '.workflow_runs[] | "LAST " + .created_at'
-      - run: python3 -m venv .venv && .venv/bin/pip install -q gspread==6.2.1
-      - name: Sheet metadata only
-        if: always()
-        env:
-          KEY: ${{ secrets.SERVICE_ACCOUNT_JSON }}
-          URL: ${{ secrets.CLIENT0001_SHEET_URL }}
-          XSET: ${{ secrets.CLIENT0001_TW_CONSUMER_KEY != '' && secrets.CLIENT0001_TW_CONSUMER_SECRET != '' && secrets.CLIENT0001_TW_ACCESS_TOKEN != '' && secrets.CLIENT0001_TW_ACCESS_SECRET != '' }}
-        run: |
-          .venv/bin/python - <<'PY'
-          import os,json,gspread,sys,re
-          print("KEYS_PRESENT",os.environ["XSET"])
-          try:
-              creds=json.loads(os.environ["KEY"])
-              if creds.get("token_uri")!="https://oauth2.googleapis.com/token": sys.exit("endpoint")
-              key=re.match(r"https://docs.google.com/spreadsheets/d/([a-zA-Z0-9_-]+)",os.environ["URL"])[1]
-              book=gspread.service_account_from_dict(creds,scopes=["https://www.googleapis.com/auth/spreadsheets.readonly"]).open_by_key(key)
-              tabs=book.worksheets()
-              tab=next((t for t in tabs if t.id==803084007),tabs[0])
-              print("SHEET_MATCH",tab.id==tabs[0].id,"GID_FOUND",tab.id==803084007)
-              rows=tab.get_all_values()
-              for i,row in enumerate(rows[:3]):
-                  names=["URL","完了","コメントjp","コメント","曜日","AMPM","日付","date","タイトル","投稿済み","投稿","リンク","イベント名","コメントJP","コメントja"]
-                  print("SCHEMA",i,len(row),[(n,s.strip()) for n,s in enumerate(row) if s.strip() in names])
-              print("SCHEMA rows",len(rows))
-          except Exception as e:
-              sys.exit("SHEET_FAIL "+type(e).__name__)
-          PY
+          SERVICE_ACCOUNT_JSON: ${{ secrets.SERVICE_ACCOUNT_JSON }}
+          SPREADSHEET_URL: ${{ secrets.CLIENT0001_SHEET_URL }}
+        run: python tweepybot.py
