@@ -15,12 +15,12 @@ def select(sheet):
         if header.count(key) != 1:
             raise ValueError('Invalid sheet header')
     done = header.index('完了')
+    if any(len(row) > done and row[done].strip() == 'SENDING' for row in rows[1:]):
+        raise RuntimeError('Check previous submission before retry')
     for number, row in enumerate(rows[1:], 2):
         fields = dict(zip(header, row))
         status = fields.get('完了', '').strip()
-        if status == 'SENDING':
-            raise RuntimeError('Check previous submission before retry')
-        if status not in ('0', ''):
+        if status != '0':
             continue
         url = fields.get('URL', '').strip()
         body = fields.get(comment, '').strip()
@@ -72,3 +72,4 @@ def main():
 
 if __name__ == '__main__':
     main()
+
