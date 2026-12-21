@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [fix/detadon-preview]
-    paths: ['.github/workflows/detadon-check.yml','plugins/cl0001.py','tweepybot.py']
+    paths: ['.github/workflows/detadon-check.yml','test_detadon.py','plugins/cl0001.py','tweepybot.py']
 permissions:
   contents: read
 concurrency:
