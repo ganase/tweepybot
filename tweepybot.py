@@ -1,122 +1,99 @@
-#!/usr/bin/env python
-# coding: utf-8
-
+"""Detadon only. Scheduled runs are read-only until explicitly commissioned."""
 import os
-import logging
-import sys
-import traceback
 import json
-import datetime
+import re
+import sys
 
-import gspread
-from oauth2client.service_account import ServiceAccountCredentials
-import tweepy
+HEAD = ["URL", "完了", "コメントjp"]
 
-# ── ロギング設定 ─────────────────────────
-logging.basicConfig(
-    filename='tweetbot.log',
-    level=logging.DEBUG,
-    format='%(asctime)s - %(levelname)s - %(message)s'
-)
-logging.info("Logging configured")
 
-# ── Google Sheets 認証 ────────────────────
-scope = [
-    "https://spreadsheets.google.com/feeds",
-    "https://www.googleapis.com/auth/drive"
-]
-creds = ServiceAccountCredentials.from_json_keyfile_name('credentials.json', scope)
-client = gspread.authorize(creds)
+def target(book):
+    tabs = book.worksheets()
+    gid = int(os.environ.get("GID", "803084007"))
+    for tab in tabs:
+        if tab.id == gid:
+            return tab
+    if len(tabs) == 1 and 'GID' not in os.environ:
+        return tabs[0]
+    raise ValueError("Sheet ID missing")
 
-# 環境変数からシート URL (必要なら GID) を取得
-SPREADSHEET_URL = os.environ.get("SPREADSHEET_URL", "")
-# (シングルタブなら GID は不要。複数タブがあれば追加変数 GID を渡してください）
-spreadsheet = client.open_by_url(SPREADSHEET_URL)
-sheet = spreadsheet.sheet1
 
-# ── Twitter 認証 ──────────────────────────
-def load_twitter_keys(path='twitter_key.json'):
-    with open(path, encoding='utf-8') as f:
-        return json.load(f)
+def connect():
+    import gspread
+    creds = json.loads(os.environ['SERVICE_ACCOUNT_JSON'])
+    if creds.get('token_uri') != 'https://oauth2.googleapis.com/token':
+        raise ValueError("Invalid endpoint")
+    key = re.match(r'https://docs.google.com/spreadsheets/d/([a-zA-Z0-9_-]+)', os.environ['SPREADSHEET_URL'])
+    if not key:
+        raise ValueError("Invalid sheet URL")
+    client = gspread.service_account_from_dict(creds, scopes=[
+        'https://www.googleapis.com/auth/spreadsheets.readonly'])
+    return target(client.open_by_key(key[1]))
 
-twitter_keys = load_twitter_keys()
-twitter_client = tweepy.Client(
-    bearer_token=twitter_keys['BEARER_TOKEN'],
-    consumer_key=twitter_keys['CONSUMER_KEY'],
-    consumer_secret=twitter_keys['CONSUMER_SECRET'],
-    access_token=twitter_keys['ACCESS_TOKEN'],
-    access_token_secret=twitter_keys['ACCESS_SECRET']
-)
 
-# ── 未完了URL取得 ──────────────────────────
-def get_pending_urls(sheet):
-    """
-    シート上のレコードをすべて取得し、
-    \"完了\" 列が 0 の行を返す
-    """
-    try:
-        records = sheet.get_all_records()
-        return [row for row in records if row.get('完了') != 1]
-    except Exception as e:
-        logging.error(f"Error loading pending URLs: {e}")
-        return []
+def read(sheet):
+    rows = sheet.get_all_values()
+    if not rows or rows[0][:3] != HEAD:
+        raise ValueError("Invalid headers")
+    return rows[1:]
 
-# ── ツイートユーティリティ ────────────────────
-def tweet_url(url, comment):
-    text = f"{comment} {url}".strip()
-    try:
-        resp = twitter_client.create_tweet(text=text)
-        tweet_id = resp.data['id']
-        logging.info(f"Tweeted: {text} (id={tweet_id})")
-        return tweet_id
-    except Exception as e:
-        logging.error(f"Tweet failed: {text}: {e}")
-        return None
 
-# ── 完了フラグ更新 ─────────────────────────
-def mark_as_done(sheet, urls):
-    try:
-        for u in urls:
-            cell = sheet.find(u)
-            if cell:
-                sheet.update_cell(cell.row, cell.col + 1, 1)
-    except Exception as e:
-        logging.error(f"Error updating sheet: {e}")
+def valid(url):
+    return bool(re.fullmatch(r'https://usergroups[.]tableau[.]com/events/details/[^\s]+', url))
 
-# ── メイン処理 ─────────────────────────────
-def main():
-    pending = get_pending_urls(sheet)
-    logging.info(f"Pending URLs: {pending}")
 
-    # 対象なし → フォールバックツイート
-    if not pending:
-        logging.info("No pending URLs; sending fallback tweet.")
-        tweet_url(
-            "https://usergroups.tableau.com/events/#/list",
-            "おはようドン！"
-        )
+def pending(rows):
+    seen = set()
+    for row in rows:
+        if len(row) >= 2 and row[1].strip() == "SENDING":
+            raise RuntimeError("Check previous submission")
+        if len(row) >= 2 and row[1].strip() == "1":
+            seen.add(row[0].strip())
+    for n, row in enumerate(rows, 2):
+        if len(row) < 2 or row[1].strip() != "0":
+            continue
+        url = row[0].strip()
+        if url in seen:
+            continue
+        if not valid(url) or len(row) < 3 or not row[2].strip():
+            raise ValueError("Invalid event")
+        seen.add(url)
+        yield n, url, row[2].strip()
+
+
+def send_one(sheet, api, expected):
+    """Adapter for a future authenticated job. Never called by preview."""
+    item = next(pending(read(sheet)), None)
+    if not item:
         return
+    if not expected or api.get_me(user_auth=False).data.username.casefold() != expected.casefold():
+        raise PermissionError("Account mismatch")
+    if next(pending(read(sheet)), None) != item:
+        raise RuntimeError("Sheet changed")
+    n, url, title = item
+    sheet.update_cell(n, 2, "SENDING")
+    receipt = api.create_tweet(text=title[:120]+" "+url, user_auth=False)
+    post = str(receipt.data["id"])
+    if not post.isascii() or not post.isdecimal():
+        raise RuntimeError("Invalid receipt")
+    if sheet.row_values(n)[:2] != [url, "SENDING"]:
+        raise RuntimeError("Review receipt before retry")
+    sheet.update_cell(n, 2, 1)
+    return post
 
-    tweeted = []
-    for row in pending:
-        url     = row.get('URL', '').strip()
-        comment = row.get('コメントjp', row.get('コメント', '')).strip()
-        if url and tweet_url(url, comment):
-            tweeted.append(url)
 
-    if tweeted:
-        mark_as_done(sheet, tweeted)
-        logging.info(f"Marked as done: {tweeted}")
+def main():
+    from plugin_loader import additions
+    from plugins.cl0001 import scrape
+    rows = read(connect())
+    events = scrape()
+    new = additions(rows, events)
+    print("PASS preview only; scraped", len(events), "new", len(new),
+          "pending", len(list(pending(rows))))
 
-# ── エントリポイント ─────────────────────────
-if __name__ == "__main__":
+
+if __name__ == '__main__':
     try:
         main()
-    except Exception as e:
-        logging.error(f"Unhandled exception: {e}")
-        traceback.print_exc()
-        tweet_url(
-            "https://usergroups.tableau.com/events/#/list",
-            "こんにちはドン！"
-        )
-        sys.exit(1)
+    except Exception as exc:
+        sys.exit("Detadon failed: "+type(exc).__name__)
