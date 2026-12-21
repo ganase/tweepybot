@@ -1,4 +1,4 @@
-name: LIFELOOP Google read check
+name: LIFELOOP isolated Google check
 on:
   push:
     branches: [fix/lifeloop-posting]
@@ -11,13 +11,14 @@ jobs:
     timeout-minutes: 4
     steps:
       - run: python3 -m venv .venv && .venv/bin/pip install --quiet gspread==6.2.1
-      - name: Verify service account and header only
+      - name: Verify header and disposable tab only
         env:
+          CLIENT_READY: ${{ secrets.LIFELOOP_CLIENT_ID != '' && secrets.LIFELOOP_CLIENT_SECRET != '' }}
           CREDENTIALS: ${{ secrets.SERVICE_ACCOUNT_JSON }}
           SHEET_URL: ${{ secrets.LIFELOOP_SHEET_URL }}
         run: |
           .venv/bin/python - <<'PY'
-          import json, os, sys, gspread
+          import json, os, sys, gspread, uuid, hashlib
           from urllib.parse import urlparse
           stage = "credentials"
           try:
@@ -30,14 +31,26 @@ jobs:
               url = urlparse(os.environ["SHEET_URL"])
               if url.hostname != "docs.google.com" or not url.path.startswith("/spreadsheets/d/"):
                   sys.exit("Invalid spreadsheet URL")
+              if hashlib.sha256(url.path.split("/")[3].encode()).hexdigest() != "f04a6f4e899d7c1254060a601edac6150c70427f19aee3cb9f9a9659fa4e5aa3":
+                  sys.exit("Wrong spreadsheet")
+              print("Client ID and secret present:", os.environ["CLIENT_READY"])
               stage = "Google authorization and sheet access"
-              client = gspread.service_account_from_dict(creds, scopes=["https://www.googleapis.com/auth/spreadsheets.readonly"])
+              client = gspread.service_account_from_dict(creds, scopes=["https://www.googleapis.com/auth/spreadsheets"])
               book = client.open_by_key(url.path.split("/")[3])
               stage = "LIFELOOP header"
               row = book.worksheet("LIFELOOP").row_values(1)
               if not all(row.count(k)==1 for k in ("完了","コメントjp","URL")):
                   sys.exit("Unexpected columns")
-              print("PASS: LIFELOOP read only")
+              stage = "temporary tab"
+              tmp = book.add_worksheet(title="TEST_"+uuid.uuid4().hex, rows=2, cols=1)
+              try:
+                  for flag in ["SENDING", "1"]:
+                      tmp.update_cell(2, 1, flag)
+                      if tmp.cell(2, 1).value != flag:
+                          sys.exit("Readback failed")
+              finally:
+                  book.del_worksheet(tmp)
+              print("PASS: temporary flags verified and tab removed")
           except Exception as e:
               sys.exit(stage + " failed: " + type(e).__name__)
           PY
