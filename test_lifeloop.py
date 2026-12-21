@@ -78,3 +78,16 @@ class Checks(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.send()
         self.sheet.update_cell.assert_called_once_with(3, 1, 'SENDING')
+
+
+    def test_drafts_ignored(self):
+        for flag in ('', '下書き', '保留'):
+            self.rows[-1][0] = flag
+            self.send()
+        self.assertFalse(self.api.method_calls)
+
+    def test_later_unknown_blocks_queue(self):
+        self.rows.append(['SENDING', 'uncertain', STORE])
+        with self.assertRaises(RuntimeError):
+            self.send()
+        self.assertFalse(self.api.method_calls)
