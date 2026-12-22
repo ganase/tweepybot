@@ -23,6 +23,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install gspread==6.2.1 selenium==4.34.2 requests-oauthlib==2.0.0
+      - run: python -m unittest -v test_weekly
       - name: Preview only
         if: github.event_name != 'schedule' || vars.DETADON_ENABLED != 'yes'
         env:
