@@ -1,0 +1,44 @@
+name: LIFELOOP weekly
+on:
+  schedule:
+    - cron: '30 23 * * 2'
+  workflow_dispatch:
+  push:
+    branches: [fix/lifeloop-posting]
+    paths: ['.github/workflows/lifeloop-weekly.yml','lifeloop_weekly.py','test_weekly_life.py']
+permissions:
+  contents: read
+concurrency:
+  group: lifeloop-weekly
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -q gspread==6.2.1 requests==2.32.5 cryptography==46.0.7
+      - run: python -m unittest -v test_lifeloop test_mac_link test_weekly_life > /dev/null
+      - name: Validate queue (no X connection)
+        env:
+          SERVICE_ACCOUNT_JSON: ${{ secrets.SERVICE_ACCOUNT_JSON }}
+          LIFELOOP_SHEET_URL: ${{ secrets.LIFELOOP_SHEET_URL }}
+          READY: ${{ secrets.LIFELOOP_REFRESH_TOKEN != '' && secrets.LIFELOOP_CLIENT_ID != '' && secrets.LIFELOOP_CLIENT_SECRET != '' }}
+        run: |
+          echo "All LIFELOOP credentials present: $READY"
+          python lifeloop_weekly.py
+      - name: Corporate account only
+        if: github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && vars.LIFELOOP_ENABLED == 'yes'
+        env:
+          LIFELOOP_ENABLED: ${{ vars.LIFELOOP_ENABLED }}
+          SERVICE_ACCOUNT_JSON: ${{ secrets.SERVICE_ACCOUNT_JSON }}
+          LIFELOOP_SHEET_URL: ${{ secrets.LIFELOOP_SHEET_URL }}
+          LIFELOOP_REFRESH_TOKEN: ${{ secrets.LIFELOOP_REFRESH_TOKEN }}
+          LIFELOOP_CLIENT_ID: ${{ secrets.LIFELOOP_CLIENT_ID }}
+          LIFELOOP_CLIENT_SECRET: ${{ secrets.LIFELOOP_CLIENT_SECRET }}
+        run: python lifeloop_weekly.py --publish
