@@ -19,7 +19,7 @@ jobs:
           python - <<'PY'
           import os,tweepy,sys
           try:
-              api=tweepy.Client(**{k.lower():os.environ[k] for k in ('CONSUMER_KEY','CONSUMER_SECRET','ACCESS_TOKEN','ACCESS_SECRET')})
+              api=tweepy.Client(**{("access_token_secret" if k=="ACCESS_SECRET" else k.lower()):os.environ[k] for k in ('CONSUMER_KEY','CONSUMER_SECRET','ACCESS_TOKEN','ACCESS_SECRET')})
               u=api.get_me(user_auth=True).data
               if u.username.lower()!='data_noodler':
                   sys.exit("STOP account mismatch")
