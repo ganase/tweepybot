@@ -1,0 +1,29 @@
+name: Detadon identity only
+on:
+  push:
+    branches: [fix/detadon-weekly]
+    paths: ['.github/workflows/detadon-probe.yml']
+permissions: {}
+jobs:
+  identity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: pip install tweepy==4.16.0
+      - env:
+          CONSUMER_KEY: ${{ secrets.CLIENT0001_TW_CONSUMER_KEY }}
+          CONSUMER_SECRET: ${{ secrets.CLIENT0001_TW_CONSUMER_SECRET }}
+          ACCESS_TOKEN: ${{ secrets.CLIENT0001_TW_ACCESS_TOKEN }}
+          ACCESS_SECRET: ${{ secrets.CLIENT0001_TW_ACCESS_SECRET }}
+        run: |
+          python - <<'PY'
+          import os,tweepy,sys
+          try:
+              api=tweepy.Client(**{k.lower():os.environ[k] for k in ('CONSUMER_KEY','CONSUMER_SECRET','ACCESS_TOKEN','ACCESS_SECRET')})
+              u=api.get_me(user_auth=True).data
+              if u.username.lower()!='data_noodler':
+                  sys.exit("STOP account mismatch")
+              print("PASS verified DATA_Noodler")
+          except Exception as e:
+              sys.exit("STOP "+type(e).__name__+" "+str(getattr(getattr(e,'response',None),'status_code',0)))
+          PY
