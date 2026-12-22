@@ -115,10 +115,17 @@ def main():
     if live:
         from requests_oauthlib import OAuth1
         auth=OAuth1(*(os.environ.pop(k).strip() for k in ('CONSUMER_KEY','CONSUMER_SECRET','ACCESS_TOKEN','ACCESS_SECRET')))
-    book=gspread.service_account_from_dict(creds,scopes=['https://www.googleapis.com/auth/spreadsheets'+('' if live else '.readonly')]).open_by_key(key)
-    tabs=book.worksheets()
-    source=next(t for t in tabs if t.id==803084007)
-    rows=source.get_all_values()
+    import time
+    for attempt in range(3):
+        try:
+            book=gspread.service_account_from_dict(creds,scopes=["https://www.googleapis.com/auth/spreadsheets"+("" if live else ".readonly")]).open_by_key(key)
+            tabs=book.worksheets()
+            source=next(t for t in tabs if t.id==803084007)
+            rows=source.get("A1:B",pad_values=True)
+            break
+        except gspread.exceptions.APIError as err:
+            if err.response.status_code not in (429,500,502,503,504) or attempt==2: raise
+            time.sleep(3*(attempt+1))
     if rows[0][:2]!=['URL','完了']:
         raise ValueError
     seen={r[0].rstrip('/') for r in rows[1:] if len(r)>1 and r[1]!='0'}
