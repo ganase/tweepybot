@@ -1,0 +1,41 @@
+name: Detadon weekly
+on:
+  push:
+    branches: [fix/detadon-weekly]
+    paths: ['detadon.py','.github/workflows/detadon-weekly.yml','test_weekly.py']
+  workflow_dispatch:
+  schedule:
+    - cron: '30 23 * * 0'
+permissions:
+  contents: read
+concurrency:
+  group: detadon-weekly
+  cancel-in-progress: false
+jobs:
+  weekly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install gspread==6.2.1 selenium==4.34.2 requests-oauthlib==2.0.0
+      - name: Preview only
+        if: github.event_name != 'schedule' || vars.DETADON_ENABLED != 'yes'
+        env:
+          SERVICE_ACCOUNT_JSON: ${{ secrets.SERVICE_ACCOUNT_JSON }}
+          SPREADSHEET_URL: ${{ secrets.CLIENT0001_SHEET_URL }}
+        run: python detadon.py
+      - name: Weekly only
+        if: github.event_name == 'schedule' && vars.DETADON_ENABLED == 'yes' && github.run_attempt == '1'
+        env:
+          SERVICE_ACCOUNT_JSON: ${{ secrets.SERVICE_ACCOUNT_JSON }}
+          SPREADSHEET_URL: ${{ secrets.CLIENT0001_SHEET_URL }}
+          CONSUMER_KEY: ${{ secrets.CLIENT0001_TW_CONSUMER_KEY }}
+          CONSUMER_SECRET: ${{ secrets.CLIENT0001_TW_CONSUMER_SECRET }}
+          ACCESS_TOKEN: ${{ secrets.CLIENT0001_TW_ACCESS_TOKEN }}
+          ACCESS_SECRET: ${{ secrets.CLIENT0001_TW_ACCESS_SECRET }}
+        run: python detadon.py --publish
