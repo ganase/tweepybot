@@ -1,12 +1,11 @@
 name: Tweepy Bot Multi-Client
 
 on:
-  schedule:
-    - cron: "45 22 * * *"    # 毎日 23:30 UTC → 翌日 08:30 JST
   workflow_dispatch:        # 手動トリガーも残す
 
 jobs:
   run-bot:
+    if: ${{ false }} # Retired multi-client job
     runs-on: ubuntu-latest
 
     strategy:
