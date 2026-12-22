@@ -17,13 +17,17 @@ jobs:
           ACCESS_SECRET: ${{ secrets.CLIENT0001_TW_ACCESS_SECRET }}
         run: |
           python - <<'PY'
-          import os,tweepy,sys
-          try:
-              api=tweepy.Client(**{("access_token_secret" if k=="ACCESS_SECRET" else k.lower()):os.environ[k] for k in ('CONSUMER_KEY','CONSUMER_SECRET','ACCESS_TOKEN','ACCESS_SECRET')})
-              u=api.get_me(user_auth=True).data
-              if u.username.lower()!='data_noodler':
-                  sys.exit("STOP account mismatch")
-              print("PASS verified DATA_Noodler")
-          except Exception as e:
-              sys.exit("STOP "+type(e).__name__+" "+str(getattr(getattr(e,'response',None),'status_code',0)))
+          import os,sys,requests,re
+          from requests_oauthlib import OAuth1
+          auth=OAuth1(*(os.environ[k].strip() for k in ('CONSUMER_KEY','CONSUMER_SECRET','ACCESS_TOKEN','ACCESS_SECRET')))
+          r=requests.get('https://api.x.com/2/users/me',auth=auth,timeout=15,allow_redirects=False)
+          print(r.status_code,r.headers.get('Content-Type'))
+          if r.status_code!=200:
+              if "json" in r.headers.get("Content-Type",""):
+                  d=r.json()
+                  for value in [d.get("title"),d.get("detail"),d.get("reason")]+[i.get("message") for i in d.get("errors",[])]:
+                      if value: print(re.sub(r'[A-Za-z0-9_-]{11,}', '[filtered]',str(value))[:220])
+              sys.exit(1)
+          if r.json()['data']['username'].lower()!='data_noodler': sys.exit("STOP account mismatch")
+          print("PASS verified DATA_Noodler")
           PY
