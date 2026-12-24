@@ -51,3 +51,31 @@ python -m unittest test_bot_policy test_weekly test_lifeloop test_mac_link test_
 [共通判定](bot_policy.py) と [認証処理](x_auth.py) を分離しています。デタドンはOAuth 1.0a、LIFELOOPはOAuth 2.0です。認証情報を設定ファイルやログに保存しないでください。Googleのサービスアカウントは共用、投稿先とシートは別です。新しいBotはまだ設定だけで追加できません。
 
 旧 bot.yml は実行無効です。tweepybot.py、plugin_loader.py、plugins/cl0001.py は旧方式の参照用です。直接実行や import をしないでください。現行の lifeloop_bot.py は定数の参照に必要です。
+
+## 投稿から独立したWeb取得プレビュー
+
+[sources.toml](sources.toml) の各セクションが取得先の台帳です。初期状態ではすべて停止しています。既存のTableau専用取得と週次ワークフローには影響しません。Python 3.12の環境で次の例を実行できます。
+
+```sh
+python -m pip install -r requirements-preview.txt
+python web_sources.py events --fixture examples/events.json
+python -m unittest test_web_sources
+```
+
+サンプルは架空のデータです。--fixture は指定したローカルファイルだけを使います。ネットワークへの接続はありません。
+
+実サイトでは取得が許可された公開HTTPS URLを使います。台帳の該当セクションを複製し、新しい名前・URL・項目を設定して enabled = true にします。例えば news を設定した場合は次を実行します。
+
+```sh
+python web_sources.py news
+```
+
+| kind | 設定 | 対応内容 |
+|---|---|---|
+| rss | url | RSS item、Atom entry |
+| json | items、title、link、任意のdate | ドット区切りの階層。ルート配列ではitemsを省略 |
+| html | link_class、任意のencoding | 指定クラスのa要素から見出し、href、任意のdata-dateを取得 |
+
+1件1行のJSONで source、title、url、date を返します。date は原文で、イベント開始日時とは限りません。空の見出し、他ホストのリンク、重複URLは除外します。limit は1〜100。リダイレクト、ログイン、JavaScript描画、ページ送り、2MiBを超えるWeb応答には未対応です。
+
+このコマンドにGoogleやXの権限は不要です。信頼できる管理者が設定し、認証情報は書かないでください。標準出力に外部の内容が含まれます。自動投稿や実行コマンドとして使用しないでください。候補0件は設定・取得先を点検できるよう異常終了します。
