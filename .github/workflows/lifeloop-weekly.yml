@@ -1,7 +1,5 @@
 name: LIFELOOP weekly
 on:
-  schedule:
-    - cron: '30 23 * * 2'
   workflow_dispatch:
   push:
     branches: [fix/lifeloop-posting]
@@ -28,12 +26,14 @@ jobs:
         env:
           SERVICE_ACCOUNT_JSON: ${{ secrets.SERVICE_ACCOUNT_JSON }}
           LIFELOOP_SHEET_URL: ${{ secrets.LIFELOOP_SHEET_URL }}
+          ENABLED: ${{ vars.LIFELOOP_ENABLED == 'yes' }}
           READY: ${{ secrets.LIFELOOP_REFRESH_TOKEN != '' && secrets.LIFELOOP_CLIENT_ID != '' && secrets.LIFELOOP_CLIENT_SECRET != '' }}
         run: |
+          echo "Production gate: $ENABLED"
           echo "All LIFELOOP credentials present: $READY"
           python lifeloop_weekly.py
-      - name: Corporate account only
-        if: github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && vars.LIFELOOP_ENABLED == 'yes'
+      - name: Initial company verification only (no post)
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && github.actor == 'ganase'
         env:
           LIFELOOP_ENABLED: ${{ vars.LIFELOOP_ENABLED }}
           SERVICE_ACCOUNT_JSON: ${{ secrets.SERVICE_ACCOUNT_JSON }}
@@ -41,4 +41,4 @@ jobs:
           LIFELOOP_REFRESH_TOKEN: ${{ secrets.LIFELOOP_REFRESH_TOKEN }}
           LIFELOOP_CLIENT_ID: ${{ secrets.LIFELOOP_CLIENT_ID }}
           LIFELOOP_CLIENT_SECRET: ${{ secrets.LIFELOOP_CLIENT_SECRET }}
-        run: python lifeloop_weekly.py --publish
+        run: python lifeloop_weekly.py --verify
