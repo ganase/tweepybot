@@ -1,53 +1,32 @@
-#!/usr/bin/env python
-# coding: utf-8
-
-import pytz
-import time
 from datetime import datetime
+from zoneinfo import ZoneInfo
+
 from selenium import webdriver
-from selenium.webdriver.chrome.options import Options
-from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
-from selenium.webdriver.support import expected_conditions as EC
+
 
 def scrape():
-    # ── スクレイピング部 ────────────────────────────
-    jst      = pytz.timezone('Asia/Tokyo')
-    now_jst  = datetime.now(jst).strftime('%Y/%m/%d')
-
-    chrome_options = Options()
-    chrome_options.add_argument("--disable-dev-shm-usage")
-    chrome_options.add_argument("--no-sandbox")
-    chrome_options.add_argument("--headless")
-    chrome_options.binary_location = '/usr/bin/chromium-browser'
-    driver = webdriver.Chrome(options=chrome_options)
-
-    driver.get("https://usergroups.tableau.com/events/#/list")
-    wait = WebDriverWait(driver, 60)
-    wait.until(EC.presence_of_element_located((By.CLASS_NAME, "panel-picture-content")))
-    time.sleep(5)
-
-    events = driver.find_elements(By.CLASS_NAME, "panel-picture-content")
-    event_details = []
-    for ev in events[:5]:
-        try:
-            date_text = ev.find_element(By.CLASS_NAME, "date").text
-            title     = ev.find_element(By.CLASS_NAME, "general-body--color").text
-            link      = ev.find_element(
-                By.CSS_SELECTOR,
-                "a.EventRectangle-styles-viewDetails-PsfIW"
-            ).get_attribute("href")
-            event_details.append({
-                "URL":        link,
-                "完了":       0,
-                "コメントjp": title,
-                "曜日":       0,
-                "AMPM":       0,
-                "日付":       now_jst,
-                "date":       date_text
-            })
-        except Exception as e:
-            print(f"Error extracting event: {e}")
-
-    driver.quit()
-    return event_details
+    today = datetime.now(ZoneInfo("Asia/Tokyo")).strftime("%Y/%m/%d")
+    opts = webdriver.ChromeOptions()
+    opts.add_argument("--headless")
+    opts.page_load_strategy = "eager"
+    with webdriver.Chrome(options=opts) as browser:
+        browser.set_page_load_timeout(45)
+        browser.get("https://usergroups.tableau.com/events/#/list")
+        data = WebDriverWait(browser, 45).until(lambda driver: driver.execute_script("""
+          return Array.from(document.querySelectorAll("a[href*='/events/details/']")).map(a=>{
+            const panel=a.closest(".panel-picture-content") || a.closest("article") || a.parentElement;
+            const title=panel.querySelector('.general-body--color,h2,h3,h4')?.innerText ||
+              a.querySelector('h2,h3,h4')?.innerText || a.innerText;
+            return [a.href.split('?')[0].split('#')[0], (title||'').trim(),
+                    panel.querySelector('.date,time')?.innerText || ''];
+          }).filter(row=>row[1].length>0);
+        """) or False)
+    events = {}
+    for url, title, date in data:
+        if title.lower() in ('view details', 'learn more', 'details'):
+            continue
+        events.setdefault(url, dict(URL=url, コメントjp=" ".join(title.split()), 日付=today, date=date))
+    if not events:
+        raise ValueError("No event titles extracted")
+    return list(events.values())[:5]
