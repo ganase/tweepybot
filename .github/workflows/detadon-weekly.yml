@@ -25,13 +25,13 @@ jobs:
       - run: pip install gspread==6.2.1 selenium==4.34.2 requests-oauthlib==2.0.0
       - run: python -m unittest -v test_weekly
       - name: Preview only
-        if: github.event_name != 'schedule' || vars.DETADON_ENABLED != 'yes'
+        if: github.event_name != 'schedule' || vars.DETADON_PAUSED == 'yes'
         env:
           SERVICE_ACCOUNT_JSON: ${{ secrets.SERVICE_ACCOUNT_JSON }}
           SPREADSHEET_URL: ${{ secrets.CLIENT0001_SHEET_URL }}
         run: python detadon.py
       - name: Weekly only
-        if: github.event_name == 'schedule' && vars.DETADON_ENABLED == 'yes' && github.run_attempt == '1'
+        if: github.repository == 'ganase/tweepybot' && github.ref == 'refs/heads/main' && github.event_name == 'schedule' && vars.DETADON_PAUSED != 'yes' && github.run_attempt == '1'
         env:
           SERVICE_ACCOUNT_JSON: ${{ secrets.SERVICE_ACCOUNT_JSON }}
           SPREADSHEET_URL: ${{ secrets.CLIENT0001_SHEET_URL }}
