@@ -4,7 +4,7 @@ on:
     - cron: '30 23 * * 2'
   workflow_dispatch:
   push:
-    branches: [feat/lifeloop-weekly-schedule]
+    branches: [main, feat/lifeloop-once-20261224]
     paths: ['.github/workflows/lifeloop-weekly.yml','lifeloop_weekly.py','test_weekly_life.py']
 permissions:
   contents: read
@@ -14,7 +14,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,3 +44,14 @@ jobs:
           LIFELOOP_CLIENT_ID: ${{ secrets.LIFELOOP_CLIENT_ID }}
           LIFELOOP_CLIENT_SECRET: ${{ secrets.LIFELOOP_CLIENT_SECRET }}
         run: python lifeloop_weekly.py --publish
+      - name: One-time launch on 2026-12-24 at 23:15 JST
+        if: github.repository == 'ganase/tweepybot' && github.event_name == 'push' && github.event.before == 'e5499330fd810e99096b9ff843307eea8e3aa2e5' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && vars.LIFELOOP_ENABLED == 'yes'
+        env:
+          LAUNCH_BASE: ${{ github.event.before }}
+          LIFELOOP_ENABLED: ${{ vars.LIFELOOP_ENABLED }}
+          SERVICE_ACCOUNT_JSON: ${{ secrets.SERVICE_ACCOUNT_JSON }}
+          LIFELOOP_SHEET_URL: ${{ secrets.LIFELOOP_SHEET_URL }}
+          LIFELOOP_REFRESH_TOKEN: ${{ secrets.LIFELOOP_REFRESH_TOKEN }}
+          LIFELOOP_CLIENT_ID: ${{ secrets.LIFELOOP_CLIENT_ID }}
+          LIFELOOP_CLIENT_SECRET: ${{ secrets.LIFELOOP_CLIENT_SECRET }}
+        run: python lifeloop_weekly.py --launch-20261224
