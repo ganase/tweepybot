@@ -38,7 +38,7 @@ class Weekly(unittest.TestCase):
         self.req.post.assert_called_once()
 
     def test_week(self):
-        self.rows.append(['2026-W53','other','text','receipt'])
+        self.rows.append(['2026-W53','other','text','https://x.com/DATA_Noodler/status/1'])
         with self.assertRaises(RuntimeError): self.send()
         self.req.get.assert_not_called()
 
@@ -51,3 +51,26 @@ class Weekly(unittest.TestCase):
         self.now+=d.dt.timedelta(days=1)
         self.send()
         self.req.get.assert_not_called()
+
+    def test_budget(self):
+        self.rows.extend([[str(i),'other','text','https://x.com/DATA_Noodler/status/1'] for i in range(d.LIMIT)])
+        with self.assertRaises(RuntimeError): self.send()
+        self.req.get.assert_not_called()
+
+    def test_expired(self):
+        self.now+=d.dt.timedelta(weeks=d.LIMIT)
+        self.ev['startDate']=(self.now+d.dt.timedelta(days=1)).isoformat()
+        self.send()
+        self.req.get.assert_not_called()
+
+    def test_unknown_receipt(self):
+        self.rows.append(['2026-W52','other','text','unknown'])
+        with self.assertRaises(RuntimeError): self.send()
+        self.req.get.assert_not_called()
+
+    def test_failed_read_blocks_repeat(self):
+        self.req.get.side_effect=TimeoutError
+        with self.assertRaises(TimeoutError): self.send()
+        with self.assertRaises(RuntimeError): self.send()
+        self.req.get.assert_called_once()
+        self.req.post.assert_not_called()
