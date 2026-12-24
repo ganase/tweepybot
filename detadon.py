@@ -60,10 +60,18 @@ def select(events, seen, now):
     return min(choices,default=None)
 
 
+# One paid attempt per Monday, $0.21 per slot at launch prices.
+LIMIT = 22
+FIRST = dt.date(2026,12,28)
+
+
 def publish(sheet, item, now, auth):
     import requests
     week = now.strftime('%G-W%V')
     if not item or now.weekday()!=0:
+        return
+    if not FIRST <= now.date() < FIRST+dt.timedelta(weeks=LIMIT):
+        print("Outside approved campaign")
         return
     start,url,title = item
     text = f"Tableauのイベントを紹介するドン！\n{start:%m/%d %H:%M}（日本時間）\n{title[:80]}\n{url}"
@@ -71,18 +79,21 @@ def publish(sheet, item, now, auth):
         rows = sheet.get_all_values()
         if not rows or rows[0]!=HEADER:
             raise ValueError('Invalid journal')
-        if any(len(r)<4 or r[3]=='SENDING' or r[0]==week or r[1].rstrip('/')==url.rstrip('/') for r in rows[1:]):
+        if len(rows)-1>=LIMIT:
+            raise RuntimeError('Budget limit')
+        if any(len(r)!=4 or not re.fullmatch(r'https://x[.]com/DATA_Noodler/status/[0-9]+',r[3]) or r[0]==week or r[1].rstrip('/')==url.rstrip('/') for r in rows[1:]):
             raise RuntimeError('Review journal')
         return len(rows)+1
-    check()
+    n=check()
+    record=[week,url,text,'SENDING']
+    sheet.append_row(record,value_input_option='RAW')
+    if sheet.row_values(n)!=record:
+        raise RuntimeError('Reservation changed')
     options = dict(auth=auth,timeout=20,allow_redirects=False)
     me=requests.get('https://api.x.com/2/users/me',**options)
     me.raise_for_status()
     if me.json()['data']['username'].casefold()!=ACCOUNT.casefold():
         raise PermissionError
-    n=check()
-    record=[week,url,text,'SENDING']
-    sheet.append_row(record,value_input_option='RAW')
     if sheet.row_values(n)!=record:
         raise RuntimeError('Reservation changed')
     result=requests.post('https://api.x.com/2/tweets',json={'text':text},**options)
@@ -105,7 +116,7 @@ TAB='デタドン週次'
 def main():
     import gspread
     live = sys.argv[1:]==['--publish']
-    if live and (os.getenv('GITHUB_EVENT_NAME')!='schedule' or os.getenv('GITHUB_REF')!='refs/heads/main' or os.getenv('GITHUB_RUN_ATTEMPT')!='1'):
+    if live and (os.getenv('GITHUB_REPOSITORY')!='ganase/tweepybot' or os.getenv('GITHUB_EVENT_NAME')!='schedule' or os.getenv('GITHUB_REF')!='refs/heads/main' or os.getenv('GITHUB_RUN_ATTEMPT')!='1'):
         raise PermissionError
     creds=json.loads(os.environ.pop('SERVICE_ACCOUNT_JSON'))
     key=re.match(r'https://docs.google.com/spreadsheets/d/([\w-]+)',os.environ.pop('SPREADSHEET_URL'))[1]
@@ -132,7 +143,7 @@ def main():
     journal=next((t for t in tabs if t.title==TAB),None)
     if journal:
         history=journal.get_all_values()
-        if history[0]!=HEADER or any(len(r)!=4 or r[3]=='SENDING' for r in history[1:]):
+        if not history or history[0]!=HEADER or any(len(r)!=4 or r[3]=='SENDING' for r in history[1:]):
             raise RuntimeError('Review journal')
         seen.update(r[1].rstrip('/') for r in history[1:])
     events=list(feed())
