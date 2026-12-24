@@ -1,17 +1,14 @@
 """Standalone LIFELOOP workflow. Never load the multi-client configuration."""
-import base64, datetime as dt, hashlib, json, os, re, sys
+import datetime as dt, hashlib, json, os, re, sys
 from zoneinfo import ZoneInfo
-from cryptography.fernet import Fernet
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-from cryptography.hazmat.primitives import hashes
+import bot_policy as policy
+from x_auth import REQUIRED, check, identity
 from lifeloop_bot import ACCOUNT, STORE
 
 HEAD = ['完了','コメントjp','URL','テーマ']
 JOURNAL = ['week','digest','state']
-REQUIRED = {'tweet.write','tweet.read','users.read','offline.access'}
 BOOK = 'f04a6f4e899d7c1254060a601edac6150c70427f19aee3cb9f9a9659fa4e5aa3'
 SLOT = 'LIFELOOP_運用'
-LIMIT = 22  # reserve $0.21 per attempt, including identity read
 
 
 def queue(rows):
@@ -49,38 +46,7 @@ def allowed(rows,week,digest):
             raise RuntimeError('review receipt')
         if week==r[0] or digest==r[1]:
             return False
-    return len(rows)-1<LIMIT
-
-
-def check(response):
-    if response.status_code not in (200,201):
-        raise RuntimeError('HTTP '+str(response.status_code))
-    return response.json()
-
-
-def identity(state,http):
-    client=os.environ['LIFELOOP_CLIENT_ID'].strip()
-    secret=os.environ['LIFELOOP_CLIENT_SECRET'].strip()
-    key=HKDF(algorithm=hashes.SHA256(),length=32,salt=client.encode(),
-             info=b'lifeloop-refresh-v1').derive(secret.encode())
-    cipher=Fernet(base64.urlsafe_b64encode(key))
-    saved=state.acell('E1').value
-    refresh=cipher.decrypt(saved.encode()).decode() if saved else os.environ['LIFELOOP_REFRESH_TOKEN'].strip()
-    if not refresh:
-        raise ValueError('token')
-    data=check(http.post('https://api.x.com/2/oauth2/token',auth=(client,secret),
-        data=dict(grant_type='refresh_token',refresh_token=refresh,client_id=client),
-        timeout=25,allow_redirects=False))
-    rotated=cipher.encrypt(data['refresh_token'].encode()).decode()
-    state.update_acell('E1',rotated)
-    if state.acell('E1').value!=rotated or not REQUIRED<=set(data['scope'].split()):
-        raise PermissionError('token or scopes')
-    headers={'Authorization':'Bearer '+data['access_token']}
-    user=check(http.get('https://api.x.com/2/users/me',headers=headers,timeout=20,allow_redirects=False))
-    if user['data']['username'].casefold()!=ACCOUNT:
-        raise PermissionError('account')
-    print('verified @'+ACCOUNT)
-    return headers
+    return policy.affordable('lifeloop', len(rows)-1)
 
 
 def send(sheet,state,http,week,item):
@@ -122,10 +88,8 @@ def main():
                    or os.getenv('GITHUB_REF')!='refs/heads/main'):
         raise PermissionError
     today=dt.datetime.now(ZoneInfo('Asia/Tokyo')).date()
-    if live and (os.getenv('GITHUB_EVENT_NAME')!='schedule' or os.getenv('GITHUB_RUN_ATTEMPT')!='1'
-                 or os.getenv('GITHUB_REF')!='refs/heads/main' or today.weekday()!=2
-                 or os.getenv('LIFELOOP_ENABLED')!='yes'):
-        raise PermissionError
+    if live:
+        policy.require_live('lifeloop', today)
     key=re.match(r'https://docs.google.com/spreadsheets/d/([\w-]+)',os.environ['LIFELOOP_SHEET_URL'])[1]
     credentials=json.loads(os.environ['SERVICE_ACCOUNT_JSON'])
     if hashlib.sha256(key.encode()).hexdigest()!=BOOK or credentials['token_uri']!='https://oauth2.googleapis.com/token':

@@ -1,0 +1,27 @@
+# USD in thousandths. Review when X changes prices.
+[pricing]
+identity = 10
+linked_post = 200
+historical_floor = 210
+
+[lifeloop]
+enabled = true
+budget = 5000
+initial_reserve = 10
+max_attempts = 22
+
+[detadon]
+enabled = true
+budget = 5000
+initial_reserve = 10
+max_attempts = 22
+first = 2026-12-28
+last = 2027-05-24
+warn_days = 14
+
+[detadon.source]
+enabled = true
+kind = "tableau"
+max_pages = 8
+min_hours = 2
+max_days = 15

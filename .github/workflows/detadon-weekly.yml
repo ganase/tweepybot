@@ -15,6 +15,9 @@ jobs:
   weekly:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      DETADON_ENABLED: ${{ vars.DETADON_ENABLED }}
+      DETADON_PAUSED: ${{ vars.DETADON_PAUSED }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -22,16 +25,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - id: policy
+        run: python bot_policy.py detadon
       - run: pip install gspread==6.2.1 selenium==4.34.2 requests-oauthlib==2.0.0
-      - run: python -m unittest -v test_weekly
+      - run: python -m unittest -v test_bot_policy test_weekly
       - name: Preview only
-        if: github.event_name != 'schedule' || vars.DETADON_PAUSED == 'yes'
+        if: github.event_name != 'schedule' || steps.policy.outputs.ready != 'true'
         env:
           SERVICE_ACCOUNT_JSON: ${{ secrets.SERVICE_ACCOUNT_JSON }}
           SPREADSHEET_URL: ${{ secrets.CLIENT0001_SHEET_URL }}
         run: python detadon.py
       - name: Weekly only
-        if: github.repository == 'ganase/tweepybot' && github.ref == 'refs/heads/main' && github.event_name == 'schedule' && vars.DETADON_PAUSED != 'yes' && github.run_attempt == '1'
+        if: github.repository == 'ganase/tweepybot' && github.ref == 'refs/heads/main' && github.event_name == 'schedule' && steps.policy.outputs.ready == 'true' && github.run_attempt == '1'
         env:
           SERVICE_ACCOUNT_JSON: ${{ secrets.SERVICE_ACCOUNT_JSON }}
           SPREADSHEET_URL: ${{ secrets.CLIENT0001_SHEET_URL }}

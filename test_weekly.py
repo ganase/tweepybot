@@ -6,6 +6,12 @@ import detadon as d
 class Weekly(unittest.TestCase):
     def setUp(self):
         self.now=d.dt.datetime(2026,12,28,8,30,tzinfo=d.JST)
+        self.enterContext(patch.object(d.policy, "schedule", return_value=self.now))
+        self.enterContext(patch.dict(d.SOURCE, min_hours=2, max_days=15))
+        self.enterContext(patch.dict(d.policy.CONFIG["detadon"], first=self.now.date(),
+                                     last=d.dt.date(2027,5,24), budget=5000,
+                                     initial_reserve=10, max_attempts=22))
+        self.enterContext(patch.dict(d.policy.CONFIG["pricing"], identity=10, linked_post=200, historical_floor=210))
         self.url=d.PREFIX+'test/'
         self.ev={'startDate':'2026-12-29T02:00:00Z','name':'Tableau Tokyo'}
         self.sheet=Mock()
@@ -53,12 +59,12 @@ class Weekly(unittest.TestCase):
         self.req.get.assert_not_called()
 
     def test_budget(self):
-        self.rows.extend([[str(i),'other','text','https://x.com/DATA_Noodler/status/1'] for i in range(d.LIMIT)])
+        self.rows.extend([[str(i),'other','text','https://x.com/DATA_Noodler/status/1'] for i in range(22)])
         with self.assertRaises(RuntimeError): self.send()
         self.req.get.assert_not_called()
 
     def test_expired(self):
-        self.now+=d.dt.timedelta(weeks=d.LIMIT)
+        self.now+=d.dt.timedelta(weeks=22)
         self.ev['startDate']=(self.now+d.dt.timedelta(days=1)).isoformat()
         self.send()
         self.req.get.assert_not_called()
