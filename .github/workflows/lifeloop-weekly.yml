@@ -1,8 +1,10 @@
 name: LIFELOOP weekly
 on:
+  schedule:
+    - cron: '30 23 * * 2'
   workflow_dispatch:
   push:
-    branches: [fix/lifeloop-posting]
+    branches: [feat/lifeloop-weekly-schedule]
     paths: ['.github/workflows/lifeloop-weekly.yml','lifeloop_weekly.py','test_weekly_life.py']
 permissions:
   contents: read
@@ -32,8 +34,8 @@ jobs:
           echo "Production gate: $ENABLED"
           echo "All LIFELOOP credentials present: $READY"
           python lifeloop_weekly.py
-      - name: Initial company verification only (no post)
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && github.actor == 'ganase'
+      - name: Corporate account only
+        if: github.repository == 'ganase/tweepybot' && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && vars.LIFELOOP_ENABLED == 'yes'
         env:
           LIFELOOP_ENABLED: ${{ vars.LIFELOOP_ENABLED }}
           SERVICE_ACCOUNT_JSON: ${{ secrets.SERVICE_ACCOUNT_JSON }}
@@ -41,4 +43,4 @@ jobs:
           LIFELOOP_REFRESH_TOKEN: ${{ secrets.LIFELOOP_REFRESH_TOKEN }}
           LIFELOOP_CLIENT_ID: ${{ secrets.LIFELOOP_CLIENT_ID }}
           LIFELOOP_CLIENT_SECRET: ${{ secrets.LIFELOOP_CLIENT_SECRET }}
-        run: python lifeloop_weekly.py --verify
+        run: python lifeloop_weekly.py --publish
