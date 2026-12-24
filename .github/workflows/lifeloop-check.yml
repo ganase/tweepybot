@@ -1,0 +1,48 @@
+name: LIFELOOP isolated Google check
+on:
+  push:
+    branches: [fix/lifeloop-posting]
+    paths: [.github/workflows/lifeloop-check.yml]
+  workflow_dispatch:
+permissions: {}
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - run: python3 -m venv .venv && .venv/bin/pip install --quiet gspread==6.2.1
+      - name: Verify LIFELOOP queue read only
+        env:
+          CLIENT_READY: ${{ secrets.LIFELOOP_CLIENT_ID != '' && secrets.LIFELOOP_CLIENT_SECRET != '' }}
+          CREDENTIALS: ${{ secrets.SERVICE_ACCOUNT_JSON }}
+          SHEET_URL: ${{ secrets.LIFELOOP_SHEET_URL }}
+        run: |
+          .venv/bin/python - <<'PY'
+          import json, os, sys, gspread, hashlib
+          from urllib.parse import urlparse
+          stage = "credentials"
+          try:
+              creds = json.loads(os.environ["CREDENTIALS"])
+              if creds.get("token_uri") != "https://oauth2.googleapis.com/token":
+                  sys.exit("Unexpected token endpoint")
+              if creds.get("client_email") != "tweepybot@tweepybot-424822.iam.gserviceaccount.com":
+                  sys.exit("Unexpected service account")
+              stage = "sheet URL"
+              url = urlparse(os.environ["SHEET_URL"])
+              if url.hostname != "docs.google.com" or not url.path.startswith("/spreadsheets/d/"):
+                  sys.exit("Invalid spreadsheet URL")
+              if hashlib.sha256(url.path.split("/")[3].encode()).hexdigest() != "f04a6f4e899d7c1254060a601edac6150c70427f19aee3cb9f9a9659fa4e5aa3":
+                  sys.exit("Wrong spreadsheet")
+              print("Client ID and secret present:", os.environ["CLIENT_READY"])
+              stage = "Google authorization and sheet access"
+              client = gspread.service_account_from_dict(creds, scopes=["https://www.googleapis.com/auth/spreadsheets.readonly"])
+              book = client.open_by_key(url.path.split("/")[3])
+              stage = "LIFELOOP header"
+              row = book.worksheet("LIFELOOP").row_values(1)
+              if not all(row.count(k)==1 for k in ("完了","コメントjp","URL")):
+                  sys.exit("Unexpected columns")
+              flags = book.worksheet("LIFELOOP").col_values(row.index("完了")+1)[1:]
+              print("PASS: read only; drafts:", flags.count("下書き"))
+          except Exception as e:
+              sys.exit(stage + " failed: " + type(e).__name__)
+          PY
