@@ -1,0 +1,24 @@
+# Preview only. Do not include credentials, private data or tokens.
+[sources.news]
+enabled = false
+kind = "rss"
+url = "https://example.org/feed.xml"
+limit = 5
+
+[sources.events]
+enabled = false
+kind = "json"
+url = "https://example.org/events.json"
+items = "data.events"
+title = "name"
+link = "url"
+date = "startDate"
+limit = 5
+
+[sources.articles]
+enabled = false
+kind = "html"
+url = "https://example.org/news/"
+link_class = "article-link"
+encoding = "utf-8"
+limit = 5
