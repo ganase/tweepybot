@@ -15,6 +15,8 @@ jobs:
   run:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      LIFELOOP_ENABLED: ${{ vars.LIFELOOP_ENABLED }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -22,22 +24,23 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - id: policy
+        run: python bot_policy.py lifeloop
       - run: pip install -q gspread==6.2.1 requests==2.32.5 cryptography==46.0.7
-      - run: python -m unittest -v test_lifeloop test_mac_link test_weekly_life > /dev/null
+      - run: python -m unittest -v test_bot_policy test_lifeloop test_mac_link test_weekly_life > /dev/null
       - name: Validate queue (no X connection)
         env:
           SERVICE_ACCOUNT_JSON: ${{ secrets.SERVICE_ACCOUNT_JSON }}
           LIFELOOP_SHEET_URL: ${{ secrets.LIFELOOP_SHEET_URL }}
-          ENABLED: ${{ vars.LIFELOOP_ENABLED == 'yes' }}
+          ENABLED: ${{ steps.policy.outputs.ready == 'true' }}
           READY: ${{ secrets.LIFELOOP_REFRESH_TOKEN != '' && secrets.LIFELOOP_CLIENT_ID != '' && secrets.LIFELOOP_CLIENT_SECRET != '' }}
         run: |
           echo "Production gate: $ENABLED"
           echo "All LIFELOOP credentials present: $READY"
           python lifeloop_weekly.py
       - name: Corporate account only
-        if: github.repository == 'ganase/tweepybot' && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && vars.LIFELOOP_ENABLED == 'yes'
+        if: github.repository == 'ganase/tweepybot' && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && steps.policy.outputs.ready == 'true'
         env:
-          LIFELOOP_ENABLED: ${{ vars.LIFELOOP_ENABLED }}
           SERVICE_ACCOUNT_JSON: ${{ secrets.SERVICE_ACCOUNT_JSON }}
           LIFELOOP_SHEET_URL: ${{ secrets.LIFELOOP_SHEET_URL }}
           LIFELOOP_REFRESH_TOKEN: ${{ secrets.LIFELOOP_REFRESH_TOKEN }}

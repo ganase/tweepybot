@@ -6,6 +6,8 @@ import lifeloop_weekly as b
 @patch.dict(os.environ,LIFELOOP_CLIENT_ID='client',LIFELOOP_CLIENT_SECRET='secret',LIFELOOP_REFRESH_TOKEN='first')
 class Tests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(b.policy.CONFIG["lifeloop"], budget=5000, initial_reserve=10, max_attempts=22))
+        self.enterContext(patch.dict(b.policy.CONFIG["pricing"], identity=10, linked_post=200, historical_floor=210))
         self.sheet,self.state,self.http=Mock(),Mock(),Mock()
         self.r=['0','帰宅したらストレッチ',b.STORE,'帰宅']
         self.rows=[b.HEAD,self.r]

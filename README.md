@@ -1,103 +1,53 @@
-# Tweepy Bot Multi-Client
+# tweepybot 運用ガイド
 
-このリポジトリは、**複数クライアント**向けにGoogle SheetsのデータをTwitterへ投稿するBotを、GitHub Actionsで**完全自動化**する構成を提供します。
+本番は独立した2本の週次ワークフローです。旧マルチクライアント方式の追加手順は廃止しました。
 
-## 目次
-1. [リポジトリ構成](#リポジトリ構成)
-2. [前提条件](#前提条件)
-3. [セットアップ方法](#セットアップ方法)
-4. [新しいボット（クライアント）を追加する手順](#新しいボットクライアントを追加する手順)
-5. [運用・メンテナンス](#運用メンテナンス)
+| 対象 | 実行時刻（日本時間） | 入力 | 投稿履歴 |
+|---|---|---|---|
+| [デタドン](.github/workflows/detadon-weekly.yml) @DATA_Noodler | 月曜 08:30 | [Tableau取得](tableau_source.py)・既存URL | デタドン週次 |
+| [LIFELOOP](.github/workflows/lifeloop-weekly.yml) @knockknock_at | 水曜 08:30 | LIFELOOP の完了列が 0 の原稿 | LIFELOOP_運用 A:C |
 
----
+## 停止と再開
 
-## リポジトリ構成
+[設定ファイル](bot_settings.toml) の各Botの enabled を false にすると送信を停止します。再開には true と下表の条件が必要です。緊急停止には GitHub Actions の該当ワークフローを無効化してください。すでに実行中の処理がある場合は実行状況と投稿履歴を確認してください。
 
+| Actions の Variables | 有効 | 停止 |
+|---|---|---|
+| LIFELOOP_ENABLED | yes | 未設定・no・その他 |
+| DETADON_ENABLED | yes または移行前の未設定 | no・その他 |
+| DETADON_PAUSED（旧設定） | 未設定・no の場合のみ実行を許可 | yes、その他の値は常に停止 |
+
+デタドンを変数で停止する場合は no を保存してください。変数の削除は既存運用を維持するため有効扱いです。
+手動実行はプレビュー専用です。停止中もプレビューで情報を取得する場合があります。X投稿は main の定期実行の初回だけです。
+
+## 変更する場所
+
+- 曜日と時刻は各ワークフローの cron だけを編集します。UTCの週1回、単一引用符、数値の分・時・曜日（日曜0〜土曜6）を使用します。bot_policy.py が日本時間の曜日に変換し、翌日まで遅れた実行を拒否します。
+- デタドンは 2026-12-28 から 2027-05-24 まで。最終日の14日前から定期実行時に Actions の警告と実行サマリーを表示します。メール通知や自動延長はありません。
+- detadon.source.enabled=false はWeb取得を停止します。代替原稿は自動送信しません。max_pages は詳細ページ上限、min_hours と max_days は開催までの時間の下限・上限（境界を除外）です。現在は Tableau のみ対応します。
+- 取得だけの確認は Python 3.12、Chrome、selenium==4.34.2 の環境で次を実行します。Google と X の認証は不要です。公開サイトへのアクセスが発生します。
+
+```sh
+python -c 'import detadon; print(len(detadon.collect()))'
 ```
-.github/
-  workflows/    ← GitHub Actions ワークフロー定義
-credentials.json (生成済み/CIで作成)
-plugin_loader.py ← プラグインローダー
-tweepybot.py     ← 投稿エントリポイント
-plugins/         ← 各クライアントのスクレイパー集
-  cl0001.py
-  ...
-requirements.txt
-```  
 
----
+## 予算・障害時の運用
 
-## 前提条件
+各Bot独立。単位は 0.001 米ドル。初回照合の確保額10、1枠につき本人照合10＋リンク投稿200、22枠で計4630（4.63ドル）の見積もり。予算5000または22枠の早い方で止まります。枠は投稿前に履歴へ予約し、失敗時も消費します。履歴を削除・初期化しないでください。
 
-- GitHubリポジトリ（`main` ブランチ）にアクセスできること
-- Google Service Account のJSONを `SERVICE_ACCOUNT_JSON` シークレットに登録済み
-- 各クライアントの Twitter API キー・トークンをSecretに登録できること
-- Python 3.12 + Selenium / gspread / tweepy などが動作すること
+[公式料金](https://docs.x.com/x-api/getting-started/pricing)を確認し、変更時は pricing を手動更新します。historical_floor は過去の最高単価合計以上を維持します。履歴は現在と過去の高い方で評価します。Xの残高照会、他の利用分や税の計算、自動チャージは行いません。
 
----
+成功時は投稿URLを確認します。SENDING が残った場合は再送を停止し、該当アカウントの投稿と Actions の記録を照合します。URLが確認できるまで手動再送・フラグのリセットをしないでください。
 
-## セットアップ方法
+## 開発・検証
 
-1. リポジトリをクローン／フォーク
-   ```bash
-   git clone git@github.com:<あなたのアカウント>/tweepybot.git
-   ```
-2. `requirements.txt` に記載のライブラリをローカルでテストインストール
-   ```bash
-   pip install -r requirements.txt
-   ```
-3. GitHub Actions の **Settings → Secrets and variables → Actions** で下記シークレットを登録
-   - `SERVICE_ACCOUNT_JSON`  (Google Service Account JSON を Base64 などで格納)
-   - 各クライアント用に後述の `CLIENTXXXX_*` を登録
-4. `.github/workflows/bot.yml` の `matrix.client` に最初の `cl0001` があることを確認
+Python 3.12 と cryptography を使用します。以下は外部送信を伴わない確認です。ローカルの有効表示はその環境変数に基づき、GitHubの実設定を照会しません。
 
----
+```sh
+python bot_policy.py
+python -m unittest test_bot_policy test_weekly test_lifeloop test_mac_link test_weekly_life
+```
 
-## 新しいボット（クライアント）を追加する手順
+[共通判定](bot_policy.py) と [認証処理](x_auth.py) を分離しています。デタドンはOAuth 1.0a、LIFELOOPはOAuth 2.0です。認証情報を設定ファイルやログに保存しないでください。Googleのサービスアカウントは共用、投稿先とシートは別です。新しいBotはまだ設定だけで追加できません。
 
-1. **プラグイン作成**  
-   - `plugins/` フォルダ内に `clXXXX.py` を新規作成  
-   - `def scrape():` 関数で必要なスクレイピング／データ取得を実装し、
-     ```python
-     return [
-       {"URL": url, "完了": 0, "コメントjp": title, ...},
-       ...
-     ]
-     ```  
-   - 既存の `cl0001.py` を参考にコーディング
-
-2. **ワークフロー定義に追加**  
-   - `.github/workflows/bot.yml` 内の `strategy.matrix.client: [cl0001, ...]` に `clXXXX` を追記
-
-3. **GitHub Secrets を登録**  
-   - リポジトリの **Settings → Secrets and variables → Actions** で下記を登録
-     - `CLIENTXXXX_SHEET_URL`   : 対象Google Sheets の URL
-     - `CLIENTXXXX_EVENT_URLS`  : （オプション）スクレイピング対象ページの URL 一覧
-     - `CLIENTXXXX_TW_BEARER_TOKEN`
-     - `CLIENTXXXX_TW_CONSUMER_KEY`
-     - `CLIENTXXXX_TW_CONSUMER_SECRET`
-     - `CLIENTXXXX_TW_ACCESS_TOKEN`
-     - `CLIENTXXXX_TW_ACCESS_SECRET`
-
-4. **コミット & プッシュ**  
-   ```bash
-   git add plugins/clXXXX.py .github/workflows/bot.yml
-   git commit -m "Add new client clXXXX"
-   git push origin main
-   ```
-
-5. **動作確認**  
-   - GitHub の **Actions → Tweepy Bot Multi-Client → Run workflow** から対象ブランチ `main` を選び、`Run workflow` ボタンをClick
-   - ログを確認し、スクレイピング → Sheets 追加 → Tweet までエラーなく通ることを確認
-
----
-
-## 運用・メンテナンス
-
-- **スケジュール変更**  : `.github/workflows/bot.yml` の `on.schedule.cron` を編集
-- **ロギング**          : `tweetbot.log` を確認（GitHub Actions のアーティファクト設定も可）
-- **トラブル時**        : `raise` されない例外は `tweetbot.log` / `Actions` ログで確認
-
----
-
-以上の手順をREADMEに記入することで、新たなクライアントボットの追加作業を**一目でわかる**状態にします。
+旧 bot.yml は実行無効です。tweepybot.py、plugin_loader.py、plugins/cl0001.py は旧方式の参照用です。直接実行や import をしないでください。現行の lifeloop_bot.py は定数の参照に必要です。

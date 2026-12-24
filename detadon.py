@@ -1,43 +1,18 @@
 """Isolated weekly publisher. Default invocation only previews."""
 import datetime as dt
 import os, re, sys, json
-from zoneinfo import ZoneInfo
+import bot_policy as policy
+from bot_policy import JST
+from tableau_source import PREFIX, feed
+from x_auth import DETADON_ACCOUNT as ACCOUNT, oauth1_credentials, verify_detadon
 
-JST = ZoneInfo("Asia/Tokyo")
-PREFIX = "https://usergroups.tableau.com/events/details/"
-ACCOUNT = "DATA_Noodler"
+SOURCE = policy.CONFIG["detadon"]["source"]
 
 
-def feed():
-    from selenium import webdriver
-    from selenium.webdriver.support.ui import WebDriverWait
-    opts = webdriver.ChromeOptions()
-    opts.add_argument("--headless")
-    opts.page_load_strategy = "eager"
-    with webdriver.Chrome(options=opts) as driver:
-        driver.set_page_load_timeout(35)
-        driver.get("https://usergroups.tableau.com/events/#/list")
-        urls = WebDriverWait(driver, 40).until(lambda b: b.execute_script("""
-          return Array.from(new Set(Array.from(document.querySelectorAll("a[href*='/events/details/']"),
-            a=>a.href.split('?')[0].split('#')[0])));
-        """))
-        for url in urls[:8]:
-            if not url.startswith(PREFIX):
-                continue
-            driver.get(url)
-            if driver.current_url.rstrip("/") != url.rstrip("/"):
-                continue
-            scripts = driver.execute_script("""
-              return Array.from(document.querySelectorAll('script[type="application/ld+json"]'),s=>s.textContent)
-            """)
-            for script in scripts:
-                try:
-                    obj = json.loads(script)
-                except ValueError:
-                    continue
-                for event in obj if isinstance(obj,list) else [obj]:
-                    if isinstance(event,dict) and event.get("startDate") and event.get("name"):
-                        yield url,event
+def collect():
+    if not SOURCE["enabled"]:
+        return []
+    return list(feed(SOURCE["max_pages"]))
 
 
 def select(events, seen, now):
@@ -51,7 +26,9 @@ def select(events, seen, now):
             start = dt.datetime.fromisoformat(e['startDate'].replace('Z','+00:00'))
         except (TypeError, ValueError, KeyError):
             continue
-        if not start.tzinfo or not now + dt.timedelta(hours=2) < start < now + dt.timedelta(days=15):
+        earliest = now + dt.timedelta(hours=SOURCE['min_hours'])
+        latest = now + dt.timedelta(days=SOURCE['max_days'])
+        if not start.tzinfo or not earliest < start < latest:
             continue
         title = ' '.join(e['name'].split())
         if not title or re.search(r'[@＠]|https?:|www\.|\w+\.\w+|cancelled|canceled|中止',title,re.I):
@@ -60,17 +37,12 @@ def select(events, seen, now):
     return min(choices,default=None)
 
 
-# One paid attempt per Monday, $0.21 per slot at launch prices.
-LIMIT = 22
-FIRST = dt.date(2026,12,28)
-
-
 def publish(sheet, item, now, auth):
     import requests
     week = now.strftime('%G-W%V')
-    if not item or now.weekday()!=0:
+    if not item:
         return
-    if not FIRST <= now.date() < FIRST+dt.timedelta(weeks=LIMIT):
+    if not policy.in_window('detadon', now.date()):
         print("Outside approved campaign")
         return
     start,url,title = item
@@ -79,7 +51,7 @@ def publish(sheet, item, now, auth):
         rows = sheet.get_all_values()
         if not rows or rows[0]!=HEADER:
             raise ValueError('Invalid journal')
-        if len(rows)-1>=LIMIT:
+        if not policy.affordable('detadon', len(rows)-1):
             raise RuntimeError('Budget limit')
         if any(len(r)!=4 or not re.fullmatch(r'https://x[.]com/DATA_Noodler/status/[0-9]+',r[3]) or r[0]==week or r[1].rstrip('/')==url.rstrip('/') for r in rows[1:]):
             raise RuntimeError('Review journal')
@@ -90,10 +62,7 @@ def publish(sheet, item, now, auth):
     if sheet.row_values(n)!=record:
         raise RuntimeError('Reservation changed')
     options = dict(auth=auth,timeout=20,allow_redirects=False)
-    me=requests.get('https://api.x.com/2/users/me',**options)
-    me.raise_for_status()
-    if me.json()['data']['username'].casefold()!=ACCOUNT.casefold():
-        raise PermissionError
+    verify_detadon(requests, options)
     if sheet.row_values(n)!=record:
         raise RuntimeError('Reservation changed')
     result=requests.post('https://api.x.com/2/tweets',json={'text':text},**options)
@@ -116,16 +85,18 @@ TAB='デタドン週次'
 def main():
     import gspread
     live = sys.argv[1:]==['--publish']
-    if live and (os.getenv('GITHUB_REPOSITORY')!='ganase/tweepybot' or os.getenv('GITHUB_EVENT_NAME')!='schedule' or os.getenv('GITHUB_REF')!='refs/heads/main' or os.getenv('GITHUB_RUN_ATTEMPT')!='1'):
-        raise PermissionError
+    if live:
+        policy.require_live("detadon", dt.datetime.now(JST).date())
+    if not SOURCE["enabled"]:
+        print("Web collection disabled; no automatic substitute")
+        return
     creds=json.loads(os.environ.pop('SERVICE_ACCOUNT_JSON'))
     key=re.match(r'https://docs.google.com/spreadsheets/d/([\w-]+)',os.environ.pop('SPREADSHEET_URL'))[1]
     if creds['token_uri']!='https://oauth2.googleapis.com/token':
         raise ValueError
     auth=None
     if live:
-        from requests_oauthlib import OAuth1
-        auth=OAuth1(*(os.environ.pop(k).strip() for k in ('CONSUMER_KEY','CONSUMER_SECRET','ACCESS_TOKEN','ACCESS_SECRET')))
+        auth=oauth1_credentials()
     import time
     for attempt in range(3):
         try:
@@ -146,7 +117,7 @@ def main():
         if not history or history[0]!=HEADER or any(len(r)!=4 or r[3]=='SENDING' for r in history[1:]):
             raise RuntimeError('Review journal')
         seen.update(r[1].rstrip('/') for r in history[1:])
-    events=list(feed())
+    events=collect()
     now=dt.datetime.now(JST)
     item=select(events,seen,now)
     print("Event records",len(events),"candidate",bool(item))

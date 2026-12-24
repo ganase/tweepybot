@@ -1,3 +1,4 @@
+# RETIRED: reference only. Never run this multi-client entry point. See README.md.
 #!/usr/bin/env python
 # coding: utf-8
 
