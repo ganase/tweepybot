@@ -65,27 +65,12 @@ LIMIT = 22
 FIRST = dt.date(2026,12,28)
 
 
-LAUNCH = dt.datetime(2026,12,25,8,28,tzinfo=JST)
-
-def wait_launch(lead=0):
-    import time
-    delay=LAUNCH.timestamp()-lead-time.time()
-    if delay>600:
-        raise PermissionError
-    if delay>0:
-        time.sleep(delay)
-    if not LAUNCH.timestamp()-lead <= time.time() < LAUNCH.timestamp()+59:
-        raise RuntimeError("Expired launch window")
-
-
-def publish(sheet, item, now, auth, once=False):
+def publish(sheet, item, now, auth):
     import requests
     week = now.strftime('%G-W%V')
-    if not item or (not once and now.weekday()!=0):
+    if not item or now.weekday()!=0:
         return
-    if once and now!=LAUNCH:
-        raise PermissionError
-    if not once and not FIRST <= now.date() < FIRST+dt.timedelta(weeks=LIMIT):
+    if not FIRST <= now.date() < FIRST+dt.timedelta(weeks=LIMIT):
         print("Outside approved campaign")
         return
     start,url,title = item
@@ -100,11 +85,6 @@ def publish(sheet, item, now, auth, once=False):
             raise RuntimeError('Review journal')
         return len(rows)+1
     n=check()
-    if once:
-        if n!=2:
-            raise PermissionError
-        print("First event selected, waiting for launch",flush=True)
-        wait_launch(18)
     record=[week,url,text,'SENDING']
     sheet.append_row(record,value_input_option='RAW')
     if sheet.row_values(n)!=record:
@@ -116,12 +96,6 @@ def publish(sheet, item, now, auth, once=False):
         raise PermissionError
     if sheet.row_values(n)!=record:
         raise RuntimeError('Reservation changed')
-    if once:
-        print("Confirmed DATA_Noodler",flush=True)
-        wait_launch()
-        if sheet.row_values(n)!=record:
-            raise RuntimeError("Changed")
-        wait_launch()
     result=requests.post('https://api.x.com/2/tweets',json={'text':text},**options)
     result.raise_for_status()
     post=str(result.json()['data']['id'])
@@ -141,12 +115,8 @@ TAB='デタドン週次'
 
 def main():
     import gspread
-    once = sys.argv[1:]==['--launch-20261225']
-    if once and (os.getenv('LAUNCH_BASE')!='825f713567e4cc276980fcec36cc07249d6a8f00' or
-                 not LAUNCH-dt.timedelta(minutes=10)<=dt.datetime.now(JST)<LAUNCH+dt.timedelta(seconds=59)):
-        raise PermissionError
-    live = once or sys.argv[1:]==['--publish']
-    if live and (os.getenv('GITHUB_REPOSITORY')!='ganase/tweepybot' or os.getenv('GITHUB_EVENT_NAME')!=('push' if once else 'schedule') or os.getenv('GITHUB_REF')!='refs/heads/main' or os.getenv('GITHUB_RUN_ATTEMPT')!='1'):
+    live = sys.argv[1:]==['--publish']
+    if live and (os.getenv('GITHUB_REPOSITORY')!='ganase/tweepybot' or os.getenv('GITHUB_EVENT_NAME')!='schedule' or os.getenv('GITHUB_REF')!='refs/heads/main' or os.getenv('GITHUB_RUN_ATTEMPT')!='1'):
         raise PermissionError
     creds=json.loads(os.environ.pop('SERVICE_ACCOUNT_JSON'))
     key=re.match(r'https://docs.google.com/spreadsheets/d/([\w-]+)',os.environ.pop('SPREADSHEET_URL'))[1]
@@ -177,7 +147,7 @@ def main():
             raise RuntimeError('Review journal')
         seen.update(r[1].rstrip('/') for r in history[1:])
     events=list(feed())
-    now=LAUNCH if once else dt.datetime.now(JST)
+    now=dt.datetime.now(JST)
     item=select(events,seen,now)
     print("Event records",len(events),"candidate",bool(item))
     if not events:
@@ -186,7 +156,7 @@ def main():
         if journal is None:
             journal=book.add_worksheet(title=TAB,rows=200,cols=4)
             journal.append_row(HEADER)
-        publish(journal,item,now,auth,once=once)
+        publish(journal,item,now,auth)
 
 
 if __name__=='__main__':
