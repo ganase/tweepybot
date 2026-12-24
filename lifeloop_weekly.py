@@ -83,9 +83,26 @@ def identity(state,http):
     return headers
 
 
-def send(sheet,state,http,week,item):
+LAUNCH=dt.datetime(2026,12,24,23,15,tzinfo=ZoneInfo('Asia/Tokyo')).timestamp()
+FIRST='4cb7b68b95bd797eeb4ca901ca67674ce686a51deb07810a4965fa58f406fa18'
+
+
+def wait_for_launch(offset=0):
+    import time
+    delay=LAUNCH-offset-time.time()
+    if delay>900:
+        raise PermissionError
+    if delay>0:
+        time.sleep(delay)
+    if not LAUNCH-offset<=time.time()<LAUNCH+59:
+        raise RuntimeError('outside approved minute')
+
+
+def send(sheet,state,http,week,item,once=False):
     n,text,digest=item
     records=state.get('A1:C',pad_values=True)
+    if once and (records!=[JOURNAL] or n!=2 or digest!=FIRST):
+        raise PermissionError
     if not allowed(records,week,digest):
         print('week, duplicate or budget stop')
         return
@@ -99,8 +116,13 @@ def send(sheet,state,http,week,item):
         raise RuntimeError('changed')
     sheet.update_cell(n,1,'SENDING')
     expected=['SENDING',text.removesuffix(' '+STORE),STORE]
+    if once:
+        print('Identity verified; waiting for 23:15 JST',flush=True)
+        wait_for_launch()
     if sheet.row_values(n)[:3]!=expected or state.row_values(row)!=claim:
         raise RuntimeError('conflict')
+    if once:
+        wait_for_launch()
     result=check(http.post('https://api.x.com/2/tweets',headers=headers,json={'text':text},
                            timeout=25,allow_redirects=False))
     post=str(result['data']['id'])
@@ -116,6 +138,14 @@ def send(sheet,state,http,week,item):
 
 def main():
     import gspread,requests
+    once=sys.argv[1:]==['--launch-20261224']
+    if once:
+        if (os.getenv('GITHUB_EVENT_NAME')!='push' or os.getenv('GITHUB_RUN_ATTEMPT')!='1'
+            or os.getenv('GITHUB_REF')!='refs/heads/main' or os.getenv('GITHUB_REPOSITORY')!='ganase/tweepybot'
+            or os.getenv('LIFELOOP_ENABLED')!='yes' or os.getenv('LAUNCH_BASE')!='e5499330fd810e99096b9ff843307eea8e3aa2e5'):
+            raise PermissionError
+        print('Waiting for preflight on 2026-12-24 JST',flush=True)
+        wait_for_launch(30)
     live=sys.argv[1:]==['--publish']
     verify=sys.argv[1:]==['--verify']
     if verify and (os.getenv('GITHUB_EVENT_NAME')!='workflow_dispatch' or os.getenv('GITHUB_RUN_ATTEMPT')!='1'
@@ -131,12 +161,12 @@ def main():
     if hashlib.sha256(key.encode()).hexdigest()!=BOOK or credentials['token_uri']!='https://oauth2.googleapis.com/token':
         raise PermissionError
     book=gspread.service_account_from_dict(credentials,scopes=[
-        'https://www.googleapis.com/auth/spreadsheets'+('' if live or verify else '.readonly')]).open_by_key(key)
+        'https://www.googleapis.com/auth/spreadsheets'+('' if live or verify or once else '.readonly')]).open_by_key(key)
     sheet=book.worksheet('LIFELOOP')
     if sheet.id!=1659542619:
         raise PermissionError
     item=queue(sheet.get_all_values(range_name='A1:D'))
-    if not verify and (not live or not item):
+    if not once and not verify and (not live or not item):
         return
     state=next((t for t in book.worksheets() if t.title==SLOT),None)
     if state is None or state.id!=12222608:
@@ -146,7 +176,7 @@ def main():
             raise PermissionError
         identity(state,requests)
         return
-    send(sheet,state,requests,today.strftime('%G-W%V'),item)
+    send(sheet,state,requests,today.strftime('%G-W%V'),item,once=once)
 
 
 if __name__=='__main__':
