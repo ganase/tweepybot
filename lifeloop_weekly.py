@@ -118,8 +118,8 @@ def main():
     import gspread,requests
     live=sys.argv[1:]==['--publish']
     verify=sys.argv[1:]==['--verify']
-    if verify and (os.getenv('GITHUB_EVENT_NAME')!='push' or os.getenv('GITHUB_RUN_ATTEMPT')!='1'
-                   or os.getenv('GITHUB_REF')!='refs/heads/fix/lifeloop-posting'):
+    if verify and (os.getenv('GITHUB_EVENT_NAME')!='workflow_dispatch' or os.getenv('GITHUB_RUN_ATTEMPT')!='1'
+                   or os.getenv('GITHUB_REF')!='refs/heads/main'):
         raise PermissionError
     today=dt.datetime.now(ZoneInfo('Asia/Tokyo')).date()
     if live and (os.getenv('GITHUB_EVENT_NAME')!='schedule' or os.getenv('GITHUB_RUN_ATTEMPT')!='1'
@@ -142,7 +142,7 @@ def main():
     if state is None or state.id!=12222608:
         raise RuntimeError('initialize journal before launch')
     if verify:
-        if state.get('A1:C',pad_values=True)!=[JOURNAL] or item:
+        if state.get('A1:C',pad_values=True)!=[JOURNAL] or item or state.acell('E1').value:
             raise PermissionError
         identity(state,requests)
         return
