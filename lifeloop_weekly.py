@@ -95,7 +95,7 @@ def send(sheet,state,http,week,item):
     if state.row_values(row)!=claim:
         raise RuntimeError('claim')
     headers=identity(state,http)
-    if queue(sheet.get_all_values())!=item:
+    if queue(sheet.get_all_values(range_name='A1:D'))!=item:
         raise RuntimeError('changed')
     sheet.update_cell(n,1,'SENDING')
     expected=['SENDING',text.removesuffix(' '+STORE),STORE]
@@ -117,6 +117,10 @@ def send(sheet,state,http,week,item):
 def main():
     import gspread,requests
     live=sys.argv[1:]==['--publish']
+    verify=sys.argv[1:]==['--verify']
+    if verify and (os.getenv('GITHUB_EVENT_NAME')!='push' or os.getenv('GITHUB_RUN_ATTEMPT')!='1'
+                   or os.getenv('GITHUB_REF')!='refs/heads/fix/lifeloop-posting'):
+        raise PermissionError
     today=dt.datetime.now(ZoneInfo('Asia/Tokyo')).date()
     if live and (os.getenv('GITHUB_EVENT_NAME')!='schedule' or os.getenv('GITHUB_RUN_ATTEMPT')!='1'
                  or os.getenv('GITHUB_REF')!='refs/heads/main' or today.weekday()!=2
@@ -127,16 +131,21 @@ def main():
     if hashlib.sha256(key.encode()).hexdigest()!=BOOK or credentials['token_uri']!='https://oauth2.googleapis.com/token':
         raise PermissionError
     book=gspread.service_account_from_dict(credentials,scopes=[
-        'https://www.googleapis.com/auth/spreadsheets'+('' if live else '.readonly')]).open_by_key(key)
+        'https://www.googleapis.com/auth/spreadsheets'+('' if live or verify else '.readonly')]).open_by_key(key)
     sheet=book.worksheet('LIFELOOP')
     if sheet.id!=1659542619:
         raise PermissionError
-    item=queue(sheet.get_all_values())
-    if not live or not item:
+    item=queue(sheet.get_all_values(range_name='A1:D'))
+    if not verify and (not live or not item):
         return
     state=next((t for t in book.worksheets() if t.title==SLOT),None)
-    if state is None:
+    if state is None or state.id!=12222608:
         raise RuntimeError('initialize journal before launch')
+    if verify:
+        if state.get('A1:C',pad_values=True)!=[JOURNAL] or item:
+            raise PermissionError
+        identity(state,requests)
+        return
     send(sheet,state,requests,today.strftime('%G-W%V'),item)
 
 
